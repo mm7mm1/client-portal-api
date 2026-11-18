@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13.18"
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+
+  integration:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_USER: portal
+          POSTGRES_PASSWORD: portal-ci
+          POSTGRES_DB: client_portal_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U portal -d client_portal_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://portal:portal-ci@localhost:5432/client_portal_test
+      TEST_DATABASE_URL: postgresql+psycopg://portal:portal-ci@localhost:5432/client_portal_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Apply migrations
+        run: alembic upgrade head
+      - name: Integration tests
+        run: python -m pytest -q
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: [lint, integration]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cp .env.example .env
+      - name: Start Postgres, Keycloak and the API
+        run: docker compose up --build --detach --wait --wait-timeout 300
+      - name: Apply migrations
+        run: docker compose run --rm api alembic upgrade head
+      - name: Seed demo data
+        run: docker compose run --rm api python -m client_portal.cli seed-demo
+      - name: Seed again (must be a no-op)
+        run: docker compose run --rm api python -m client_portal.cli seed-demo
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Smoke test through Keycloak PKCE login
+        env:
+          E2E_API_URL: http://localhost:8000
+          E2E_OIDC_ISSUER: http://localhost:8080/realms/client-portal
+        run: python -m pytest -q -m e2e tests/e2e
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color --tail 300
+      - name: Stop stack
+        if: always()
+        run: docker compose down --volumes

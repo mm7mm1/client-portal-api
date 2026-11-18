@@ -1,0 +1,47 @@
+[project]
+name = "client-portal-api"
+version = "0.1.0"
+description = "Multi-tenant client portal backend: FastAPI, PostgreSQL and Keycloak."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+# Direct dependencies are pinned exactly; requirements*.txt lock the full tree.
+dependencies = [
+    "alembic==1.20.1",
+    "email-validator==2.4.0",
+    "fastapi==0.163.2",
+    "httpx2==2.16.2",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.3",
+    "pyjwt[crypto]==2.15.1",
+    "sqlalchemy==2.1.9",
+    "uvicorn==0.54.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.5",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF"]
+ignore = [
+    "B008",  # FastAPI dependency injection uses calls in defaults
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"migrations/**" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "e2e: end-to-end smoke tests against a running Docker Compose stack (Keycloak + API)",
+]
+filterwarnings = ["error::DeprecationWarning:client_portal.*"]

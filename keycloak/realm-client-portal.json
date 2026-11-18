@@ -1,0 +1,142 @@
+{
+  "realm": "client-portal",
+  "displayName": "Client Portal (demo)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "verifyEmail": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 3600,
+  "clients": [
+    {
+      "clientId": "client-portal-swagger",
+      "name": "Client Portal Swagger UI",
+      "description": "Public client for Swagger UI: Authorization Code with PKCE (S256)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8000/docs/oauth2-redirect"
+      ],
+      "webOrigins": [
+        "http://localhost:8000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000/docs"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience: client-portal-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "client-portal-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "8fe67f62-c433-4643-a738-03036c67b261",
+      "username": "alice",
+      "email": "alice@aurora.example",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Anders",
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "0dee33cc-d823-4d78-9cb2-9b2bd19d0113",
+      "username": "bob",
+      "email": "bob@borealis.example",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Berg",
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "f93d2cf7-944f-4764-a1f3-5d4c75be6442",
+      "username": "carol",
+      "email": "carol@cirrus.example",
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Costa",
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "75d14c99-a8a7-4c06-ac0c-878cd7e581ac",
+      "username": "dana",
+      "email": "dana@aurora.example",
+      "emailVerified": true,
+      "firstName": "Dana",
+      "lastName": "Dorsey",
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "251049c6-b907-4d43-a7d6-c5a531a315c4",
+      "username": "erin",
+      "email": "erin@aurora.example",
+      "emailVerified": false,
+      "firstName": "Erin",
+      "lastName": "Ellis",
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-password",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

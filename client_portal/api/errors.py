@@ -1,0 +1,113 @@
+"""Maps domain and authentication errors to HTTP responses and documents them in OpenAPI."""
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from client_portal.api.schemas import ErrorResponse
+from client_portal.auth.current_user import AuthenticationError
+from client_portal.auth.tokens import KeySetUnavailableError
+from client_portal.errors import (
+    DomainError,
+    EmailMismatchError,
+    EmailNotVerifiedError,
+    InvitationAlreadyUsedError,
+    InvitationExpiredError,
+    InvitationNotFoundError,
+    NotFoundError,
+    PermissionDeniedError,
+)
+
+logger = logging.getLogger(__name__)
+
+STATUS_BY_ERROR: dict[type[DomainError], int] = {
+    NotFoundError: 404,
+    PermissionDeniedError: 403,
+    InvitationNotFoundError: 404,
+    InvitationExpiredError: 410,
+    InvitationAlreadyUsedError: 409,
+    EmailNotVerifiedError: 403,
+    EmailMismatchError: 403,
+}
+
+
+def _error(status_code: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
+    body = ErrorResponse(code=code, message=message).model_dump()
+    return JSONResponse(status_code=status_code, content=body, headers=headers)
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(DomainError)
+    async def domain_error(_: Request, exc: DomainError) -> JSONResponse:
+        status_code = next(
+            (STATUS_BY_ERROR[cls] for cls in type(exc).__mro__ if cls in STATUS_BY_ERROR), 400
+        )
+        return _error(status_code, exc.code, exc.message)
+
+    @app.exception_handler(AuthenticationError)
+    async def authentication_error(_: Request, exc: AuthenticationError) -> JSONResponse:
+        challenge = "Bearer" if exc.code == "not_authenticated" else 'Bearer error="invalid_token"'
+        return _error(401, exc.code, exc.message, headers={"WWW-Authenticate": challenge})
+
+    @app.exception_handler(KeySetUnavailableError)
+    async def key_set_unavailable(_: Request, exc: KeySetUnavailableError) -> JSONResponse:
+        logger.error("Cannot validate tokens: %s", exc)
+        return _error(503, "auth_unavailable", "Token validation is temporarily unavailable")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+        return _error(exc.status_code, code, str(exc.detail), headers=exc.headers)
+
+
+_DESCRIPTIONS = {
+    401: "Missing, malformed, expired or otherwise invalid bearer token",
+    403: "The caller is a member of the organization, but its role does not allow the action",
+    404: "The organization or project does not exist or is outside the caller's organizations",
+    503: "Signing keys could not be loaded from the identity provider",
+}
+
+
+def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
+    return {
+        code: {"model": ErrorResponse, "description": _DESCRIPTIONS[code]}
+        for code in (*status_codes, 503)
+    }
+
+
+def _examples(*errors: DomainError) -> dict[str, Any]:
+    return {
+        "application/json": {
+            "examples": {
+                err.code: {"value": {"code": err.code, "message": err.message}} for err in errors
+            }
+        }
+    }
+
+
+ACCEPT_INVITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **error_responses(401),
+    403: {
+        "model": ErrorResponse,
+        "description": "The token's email is not verified, or differs from the invited email",
+        "content": _examples(EmailNotVerifiedError(), EmailMismatchError()),
+    },
+    404: {
+        "model": ErrorResponse,
+        "description": "Invalid code: no invitation has this code",
+        "content": _examples(InvitationNotFoundError()),
+    },
+    409: {
+        "model": ErrorResponse,
+        "description": "Already used: the invitation was accepted before",
+        "content": _examples(InvitationAlreadyUsedError()),
+    },
+    410: {
+        "model": ErrorResponse,
+        "description": "Expired: the invitation is older than 48 hours",
+        "content": _examples(InvitationExpiredError()),
+    },
+}
