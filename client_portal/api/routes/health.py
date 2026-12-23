@@ -12,7 +12,8 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 
 @router.get("/live", response_model=HealthStatus, summary="Liveness: the process is running")
-def live() -> HealthStatus:
+async def live() -> HealthStatus:
+    # Async on purpose: it must answer even when every worker thread is busy.
     return HealthStatus(status="ok")
 
 

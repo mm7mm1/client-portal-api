@@ -87,7 +87,7 @@ local Keycloak realm ([keycloak/realm-client-portal.json](keycloak/realm-client-
 | `PATCH /v1/organizations/{org_id}/projects/{project_id}` | admin | partial update |
 | `POST /v1/organizations/{org_id}/invitations` | admin | code returned once, expires in 48 h |
 | `POST /v1/invitations/accept` | signed-in user with verified, matching email | code in JSON body |
-| `GET /health/live` | public | process is up |
+| `GET /health/live` | public | process is up; answers even when all worker threads are busy |
 | `GET /health/ready` | public | `503` when PostgreSQL is unreachable |
 
 Request, response and error schemas are documented in OpenAPI (`/openapi.json`).
@@ -147,8 +147,12 @@ PostgreSQL: users (issuer, subject) -> memberships (org_id, role) -> projects (o
 - **Token validation.** Signature against the configured JWKS endpoint, only the configured
   asymmetric algorithms (RS256 by default; `none` and HS* are refused at startup), `kid`
   must match a signing key, exact `iss`, `aud` must contain the API audience, `exp`
-  required, `nbf` and `iat` checked when present. Keys are cached, refetched on an unknown
-  `kid` (rotation) at most every 30 s, and stale keys keep working during a Keycloak outage.
+  required, `nbf` and `iat` checked when present.
+- **Signing keys** are cached for 10 minutes and refetched after that or on an unknown `kid`
+  (rotation), with at most one fetch every 30 s, failed ones included. Stale keys keep
+  working during a Keycloak outage. If Keycloak hangs instead of refusing connections, only
+  the request that started the fetch waits for the timeout (5 s); the others use the cached
+  keys. With no keys cached yet, requests get `503` until a later fetch succeeds.
 - **Users** are identified by `(issuer, subject)` and created on their first authenticated
   request. The email is informational and follows the token.
 - **Authorization.** Each organization-scoped operation reads the caller's membership in the

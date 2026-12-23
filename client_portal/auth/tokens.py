@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 
 JWKSFetcher = Callable[[], Mapping[str, Any]]
 
+# How long a token with a just rotated key waits for a fetch that another request started.
+ROTATION_WAIT_SECONDS = 1.0
+
 
 class InvalidTokenError(Exception):
     """The token must be rejected with 401. `reason` is safe to log; the token is not."""
@@ -64,7 +67,13 @@ def _parse_jwks(document: Mapping[str, Any]) -> dict[str, jwt.PyJWK]:
 
 class JWKSCache:
     """Caches signing keys; refetches on TTL expiry or when an unknown `kid` shows up
-    (key rotation), but no more often than `min_refresh_interval_seconds`."""
+    (key rotation), but no more often than `min_refresh_interval_seconds`, whether or not
+    the last fetch succeeded.
+
+    The fetch never runs under the lock, so an identity provider that accepts connections
+    and then hangs delays only the caller that started the fetch. Everyone whose key is
+    cached is served at once, past the TTL too. A caller whose key is not cached waits for
+    the running fetch, for a bounded time."""
 
     def __init__(
         self,
@@ -72,13 +81,17 @@ class JWKSCache:
         *,
         ttl_seconds: float,
         min_refresh_interval_seconds: float,
+        first_load_wait_seconds: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._fetch = fetch
         self._ttl = ttl_seconds
         self._min_interval = min_refresh_interval_seconds
+        self._first_load_wait = first_load_wait_seconds
         self._clock = clock
         self._lock = threading.Lock()
+        self._no_fetch_running = threading.Event()
+        self._no_fetch_running.set()
         self._keys: dict[str, jwt.PyJWK] | None = None
         self._fetched_at = 0.0
         self._last_attempt: float | None = None
@@ -86,31 +99,49 @@ class JWKSCache:
     def get(self, kid: str) -> jwt.PyJWK:
         with self._lock:
             now = self._clock()
-            if self._keys is None or now - self._fetched_at >= self._ttl:
-                self._refresh(now)
-            key = (self._keys or {}).get(kid)
-            if key is None and self._may_refresh(now):
-                self._refresh(now)
-                key = (self._keys or {}).get(kid)
-        if key is None:
+            cached = self._keys is not None and kid in self._keys
+            expired = now - self._fetched_at >= self._ttl
+            starts_fetch = (
+                (expired or not cached)
+                and self._no_fetch_running.is_set()
+                and self._may_refresh(now)
+            )
+            if starts_fetch:
+                self._last_attempt = now
+                self._no_fetch_running.clear()
+            # Counted from the start of the fetch, not from the caller's arrival: once a
+            # fetch is known to hang, later callers with an unknown key do not queue up.
+            patience = self._first_load_wait if self._keys is None else ROTATION_WAIT_SECONDS
+            wait_seconds = max(0.0, self._last_attempt + patience - now)
+
+        if starts_fetch:
+            self._refresh(now)
+        elif not cached:
+            self._no_fetch_running.wait(wait_seconds)
+
+        keys = self._keys
+        if keys is None:
+            raise KeySetUnavailableError("signing keys are unavailable")
+        if kid not in keys:
             raise InvalidTokenError("unknown signing key id")
-        return key
+        return keys[kid]
 
     def _may_refresh(self, now: float) -> bool:
         return self._last_attempt is None or now - self._last_attempt >= self._min_interval
 
     def _refresh(self, now: float) -> None:
-        self._last_attempt = now
         try:
             keys = _parse_jwks(self._fetch())
+            if not keys:
+                raise ValueError("the JWKS document contains no signing keys")
+            with self._lock:
+                self._keys = keys
+                self._fetched_at = now
         except Exception as exc:
             # Keep serving stale keys during an identity provider outage.
             logger.warning("JWKS refresh failed: %s", type(exc).__name__)
-            if self._keys is None:
-                raise KeySetUnavailableError("signing keys are unavailable") from exc
-            return
-        self._keys = keys
-        self._fetched_at = now
+        finally:
+            self._no_fetch_running.set()
 
 
 class TokenValidator:
@@ -135,6 +166,7 @@ class TokenValidator:
             http_jwks_fetcher(settings.oidc_jwks_url, settings.jwks_timeout_seconds),
             ttl_seconds=settings.jwks_cache_ttl_seconds,
             min_refresh_interval_seconds=settings.jwks_min_refresh_interval_seconds,
+            first_load_wait_seconds=settings.jwks_timeout_seconds,
         )
         return cls(
             issuer=settings.oidc_issuer,

@@ -1,7 +1,10 @@
 """Health checks, OpenAPI contract, migrations and log hygiene."""
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
+import anyio.to_thread
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
@@ -9,6 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import inspect
 
+from client_portal.auth.tokens import InvalidTokenError
 from client_portal.config import Settings
 from client_portal.log import RedactingFilter, redact
 from client_portal.main import create_app
@@ -19,6 +23,32 @@ from tests.factories import TokenFactory, add_member, add_org, add_user, bearer
 
 def test_liveness(client: TestClient) -> None:
     assert client.get("/health/live").json() == {"status": "ok"}
+
+
+def test_liveness_answers_while_every_worker_thread_is_busy(client: TestClient) -> None:
+    release = threading.Event()
+
+    class HangingValidator:
+        def validate(self, token: str) -> None:
+            entered.set()
+            release.wait(10)
+            raise InvalidTokenError("released")
+
+    async def limit_worker_threads() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1
+
+    entered = threading.Event()
+    client.portal.call(limit_worker_threads)
+    client.app.state.token_validator = HangingValidator()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            busy = pool.submit(client.get, "/v1/me", headers=bearer("x"))
+            assert entered.wait(5)
+            live = pool.submit(client.get, "/health/live")
+            assert live.result(timeout=2).json() == {"status": "ok"}
+            assert not busy.done()
+        finally:
+            release.set()
 
 
 def test_readiness_with_database(client: TestClient) -> None:
