@@ -10,13 +10,14 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from client_portal.auth.tokens import InvalidTokenError
 from client_portal.config import Settings
 from client_portal.log import RedactingFilter, redact
 from client_portal.main import create_app
 from client_portal.models import Base, Role
+from client_portal.services.invitations import create_invitation, revoke_invitation
 from tests.conftest import alembic_config
 from tests.factories import TokenFactory, add_member, add_org, add_user, bearer
 
@@ -85,6 +86,8 @@ def test_openapi_documents_pkce_login_and_errors(client: TestClient, settings: S
     accept = schema["paths"]["/v1/invitations/accept"]["post"]
     assert {"200", "401", "403", "404", "409", "410"} <= set(accept["responses"])
     assert "parameters" not in accept  # the code is never a URL parameter
+    revoke = schema["paths"]["/v1/organizations/{org_id}/invitations/{invitation_id}"]["delete"]
+    assert {"204", "401", "403", "404", "409"} <= set(revoke["responses"])
 
     docs = client.get("/docs").text
     assert '"usePkceWithAuthorizationCodeGrant": true' in docs
@@ -107,6 +110,25 @@ def test_migrations_downgrade_and_upgrade_cleanly(engine) -> None:
         assert {"users", "organizations", "memberships", "projects", "invitations"} <= set(
             inspect(connection).get_table_names()
         )
+
+
+def test_downgrade_does_not_bring_revoked_invitations_back(session_factory, engine) -> None:
+    admin = add_user(session_factory, "admin")
+    org_id = add_org(session_factory, "Acme")
+    add_member(session_factory, org_id, admin, Role.admin)
+    invited = {"user_id": admin.id, "org_id": org_id, "role": Role.viewer}
+    with session_factory() as session:
+        revoked = create_invitation(session, email="x@example.org", **invited).invitation
+        valid = create_invitation(session, email="y@example.org", **invited).invitation
+        revoke_invitation(session, user_id=admin.id, org_id=org_id, invitation_id=revoked.id)
+
+    with engine.begin() as connection:
+        command.downgrade(alembic_config(connection), "0001")
+        still_valid = connection.scalars(
+            text("SELECT id FROM invitations WHERE accepted_at IS NULL AND expires_at > now()")
+        ).all()
+        command.upgrade(alembic_config(connection), "head")
+    assert still_valid == [valid.id]
 
 
 def test_redaction_patterns() -> None:

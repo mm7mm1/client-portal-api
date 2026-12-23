@@ -17,6 +17,7 @@ from client_portal.errors import (
     InvitationAlreadyUsedError,
     InvitationExpiredError,
     InvitationNotFoundError,
+    InvitationRevokedError,
     NotFoundError,
     PermissionDeniedError,
 )
@@ -29,6 +30,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     InvitationNotFoundError: 404,
     InvitationExpiredError: 410,
     InvitationAlreadyUsedError: 409,
+    InvitationRevokedError: 410,
     EmailNotVerifiedError: 403,
     EmailMismatchError: 403,
 }
@@ -66,7 +68,7 @@ def install_error_handlers(app: FastAPI) -> None:
 _DESCRIPTIONS = {
     401: "Missing, malformed, expired or otherwise invalid bearer token",
     403: "The caller is a member of the organization, but its role does not allow the action",
-    404: "The organization or project does not exist or is outside the caller's organizations",
+    404: "The resource does not exist or is outside the caller's organizations",
     503: "Signing keys could not be loaded from the identity provider",
 }
 
@@ -107,7 +109,17 @@ ACCEPT_INVITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     410: {
         "model": ErrorResponse,
-        "description": "Expired: the invitation is older than 48 hours",
-        "content": _examples(InvitationExpiredError()),
+        "description": "Expired after 48 hours, revoked, replaced by a newer invitation, or "
+        "issued by someone who is no longer an admin of the organization",
+        "content": _examples(InvitationExpiredError(), InvitationRevokedError()),
+    },
+}
+
+REVOKE_INVITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **error_responses(401, 403, 404),
+    409: {
+        "model": ErrorResponse,
+        "description": "Already used: the invitation was accepted and cannot be revoked",
+        "content": _examples(InvitationAlreadyUsedError()),
     },
 }

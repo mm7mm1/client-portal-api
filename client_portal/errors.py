@@ -39,6 +39,13 @@ class InvitationAlreadyUsedError(DomainError):
     default_message = "Invitation has already been accepted"
 
 
+class InvitationRevokedError(DomainError):
+    """Revoked, replaced by a newer invitation, or the inviter is no longer an admin."""
+
+    code = "invitation_revoked"
+    default_message = "Invitation is no longer valid; ask an organization admin for a new one"
+
+
 class EmailNotVerifiedError(DomainError):
     code = "email_not_verified"
     default_message = "Verify your email address before accepting invitations"

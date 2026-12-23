@@ -155,8 +155,9 @@ def test_foreign_or_missing_organization_is_404(
             json={"email": "x@example.org"},
             headers=headers,
         ),
+        client.delete(f"/v1/organizations/{org_id}/invitations/{uuid.uuid4()}", headers=headers),
     ]
-    assert [r.status_code for r in responses] == [404] * 5
+    assert [r.status_code for r in responses] == [404] * 6
     assert {r.json()["message"] for r in responses} == {"Organization not found"}
 
 
