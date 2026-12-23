@@ -1,6 +1,7 @@
 """Health checks, OpenAPI contract, migrations and log hygiene."""
 
 import logging
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,7 +17,7 @@ from client_portal.auth.tokens import InvalidTokenError
 from client_portal.config import Settings
 from client_portal.log import RedactingFilter, redact
 from client_portal.main import create_app
-from client_portal.models import Base, Role
+from client_portal.models import Base, ProjectStatus, Role
 from client_portal.services.invitations import create_invitation, revoke_invitation
 from tests.conftest import alembic_config
 from tests.factories import TokenFactory, add_member, add_org, add_user, bearer
@@ -100,6 +101,37 @@ def test_models_match_migrations(engine) -> None:
             MigrationContext.configure(connection, opts={"compare_type": True}), Base.metadata
         )
     assert diff == []
+
+
+def _check_constraints(connection, schema: str) -> dict[str, list[str]]:
+    # By table and definition, not by name: the names in 0001 carry the ck_ prefix twice.
+    inspector = inspect(connection)
+    return {
+        table: sorted(c["sqltext"] for c in inspector.get_check_constraints(table, schema=schema))
+        for table in Base.metadata.tables
+    }
+
+
+def test_check_constraints_match_migrations_and_enums(engine) -> None:
+    """compare_metadata does not look at CHECK constraints. Create the models in a scratch
+    schema and compare what PostgreSQL reports for both; the rollback removes the schema."""
+    with engine.connect() as connection:
+        migrated = _check_constraints(connection, "public")
+        connection.execute(text("CREATE SCHEMA from_models"))
+        Base.metadata.create_all(
+            connection.execution_options(schema_translate_map={None: "from_models"})
+        )
+        modelled = _check_constraints(connection, "from_models")
+        connection.rollback()
+    assert modelled == migrated
+
+    def allowed_values(table: str, column: str) -> set[str]:
+        (definition,) = (d for d in migrated[table] if d.startswith(f"{column} = ANY"))
+        return set(re.findall(r"'(\w+)'", definition))
+
+    assert allowed_values("memberships", "role") == set(Role)
+    assert allowed_values("invitations", "role") == set(Role)
+    assert allowed_values("projects", "status") == set(ProjectStatus)
 
 
 def test_migrations_downgrade_and_upgrade_cleanly(engine) -> None:
