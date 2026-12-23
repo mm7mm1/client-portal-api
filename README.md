@@ -93,9 +93,11 @@ local Keycloak realm ([keycloak/realm-client-portal.json](keycloak/realm-client-
 
 Request, response and error schemas are documented in OpenAPI (`/openapi.json`).
 
-- **Project lists** are ordered by `(created_at, id)` ascending: a total, append-only order,
-  so paging forward never skips or repeats rows when projects are added. The response
-  carries `items`, `total`, `limit` and `offset`.
+- **Project lists** are ordered by `(created_at, id)` ascending, so a new project normally
+  lands at the end. The response carries `items`, `total`, `limit` and `offset`. Pages are
+  offsets, not a snapshot: when projects are created in parallel, one with an earlier
+  `created_at` can be committed later and shift the rows after it. A client that is paging
+  at that moment may see a row twice or miss one until it reloads.
 - **PATCH semantics.** Omitted fields are left unchanged. `description` and `due_date`
   accept an explicit `null` to clear the value; `name` and `status` cannot be null. An empty
   body is rejected with 422.
@@ -181,8 +183,8 @@ PostgreSQL: users (issuer, subject) -> memberships (org_id, role) -> projects (o
   normalization function (trim, lowercase) on both sides.
 - **Logging.** Access tokens, invitation codes and secrets are never logged. As a safety net
   a redaction filter scrubs bearer tokens, JWTs and `code=` / `state=` query values, which
-  covers the OAuth2 redirect line in uvicorn's access log. Database errors are logged
-  without the values of the failed statement.
+  covers the OAuth2 redirect line in uvicorn's access log. Bound SQL parameters are left
+  out of database errors.
 
 ## Data model
 

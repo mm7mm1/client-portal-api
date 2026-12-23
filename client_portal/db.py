@@ -36,7 +36,7 @@ def create_db_engine(url: str) -> Engine:
         url,
         pool_pre_ping=True,
         pool_timeout=POOL_TIMEOUT_SECONDS,
-        # Error messages end up in the log; the values of a failed statement must not.
+        # Error messages end up in the log; the bound values are customer data.
         hide_parameters=True,
         connect_args={
             "connect_timeout": CONNECT_TIMEOUT_SECONDS,
