@@ -123,7 +123,7 @@ which keeps FastAPI's standard `detail` list.
 | 403 | member of the organization, but the role does not allow the action |
 | 404 | organization, project or invitation is outside the caller's scope, or does not exist |
 | 500 | unexpected error; the response names no cause, the server log has the traceback |
-| 503 | `auth_unavailable`: signing keys cannot be loaded from Keycloak and none are cached; `database_unavailable`: PostgreSQL is unreachable, does not answer or takes too long |
+| 503 | `auth_unavailable`: signing keys cannot be loaded from Keycloak and none are cached, or the token's key is unknown and a fetch is still running; `database_unavailable`: PostgreSQL is unreachable, does not answer or takes too long |
 
 Waiting for PostgreSQL is bounded: 5 s to connect, 5 s for a free pooled connection, 5 s per
 statement (enforced by the server, lock waits included) and 7 s for any reply (enforced by
@@ -173,7 +173,7 @@ PostgreSQL: users (issuer, subject) -> memberships (org_id, role) -> projects (o
   (rotation), with at most one fetch every 30 s, failed ones included. Stale keys keep
   working during a Keycloak outage. If Keycloak hangs instead of refusing connections, only
   the request that started the fetch waits for the timeout (5 s); the others use the cached
-  keys. With no keys cached yet, requests get `503` until a later fetch succeeds.
+  keys, and a token whose key is not cached gets `503` until the fetch ends. With no keys cached yet, requests get `503` until a later fetch succeeds.
 - **Users** are identified by `(issuer, subject)` and created on their first authenticated
   request. The stored email is informational; `/v1/me` and invitation acceptance use the
   email in the current token, never the stored copy.

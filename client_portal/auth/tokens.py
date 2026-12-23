@@ -120,10 +120,15 @@ class JWKSCache:
         elif not cached:
             self._no_fetch_running.wait(wait_seconds)
 
+        # Read before the keys: a fetch that ends in between has already stored its result.
+        still_fetching = not self._no_fetch_running.is_set()
         keys = self._keys
         if keys is None:
             raise KeySetUnavailableError("signing keys are unavailable")
         if kid not in keys:
+            if still_fetching:
+                # The key may be in the answer that has not arrived: not proof of a bad token.
+                raise KeySetUnavailableError("signing keys are being refreshed")
             raise InvalidTokenError("unknown signing key id")
         return keys[kid]
 

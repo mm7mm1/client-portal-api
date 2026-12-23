@@ -334,7 +334,7 @@ def test_callers_with_a_rotated_key_wait_briefly_for_the_running_fetch(answers: 
                 assert [f.result(timeout=2).key_id for f in others] == ["new"] * 4
             else:
                 errors = [f.exception(timeout=3) for f in others]
-                assert {type(e) for e in errors} == {InvalidTokenError}
+                assert {type(e) for e in errors} == {KeySetUnavailableError}
                 assert not first.done()
         finally:
             fetch.release.set()
