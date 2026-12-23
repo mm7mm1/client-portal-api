@@ -50,6 +50,11 @@ local Keycloak realm ([keycloak/realm-client-portal.json](keycloak/realm-client-
 | `dana` | dana@aurora.example (verified) | invite target | | |
 | `erin` | erin@aurora.example (unverified) | invite target | | |
 
+**Switching accounts.** Stay signed in as `alice` in a normal browser window and use a private
+window for every other account; close it before the next one. **Logout** in Swagger UI only
+drops the token in the page: Keycloak may still have a session cookie and sign the previous
+person in again without asking.
+
 ### One token, three outcomes
 
 1. In Swagger UI click **Authorize**, keep the prefilled client id `client-portal-swagger`,
@@ -60,20 +65,22 @@ local Keycloak realm ([keycloak/realm-client-portal.json](keycloak/realm-client-
 3. `GET /v1/organizations/{aurora_id}/projects`, pick a project, then
    `PATCH /v1/organizations/{aurora_id}/projects/{project_id}` with `{"status": "completed"}`
    returns **200**.
-4. `GET /v1/organizations/{borealis_id}/projects/{project_id}` returns **200**; a `PATCH` on
+4. `GET /v1/organizations/{borealis_id}/projects`, pick a project there, then
+   `GET /v1/organizations/{borealis_id}/projects/{project_id}` returns **200**; a `PATCH` on
    it returns **403**, because alice is only a viewer there.
-5. With Cirrus Analytics' id (`GET /v1/organizations` as `carol`), any request from alice
-   returns **404**: organizations outside her scope are indistinguishable from missing ones.
+5. In a private window sign in as `carol` and copy Cirrus Analytics' id from
+   `GET /v1/organizations`. Back in alice's window, any request with that id returns
+   **404**: organizations outside her scope are indistinguishable from missing ones.
 
 ### Invitations
 
 1. As alice: `POST /v1/organizations/{aurora_id}/invitations` with
    `{"email": "dana@aurora.example", "role": "viewer"}`. The response contains the `code`
    once, with `Cache-Control: no-store`. Copy it from Swagger UI and share it out of band.
-2. Log out in Swagger UI, sign in as `dana`, and call `POST /v1/invitations/accept` with
+2. In a new private window sign in as `dana` and call `POST /v1/invitations/accept` with
    `{"code": "..."}`. Dana is now a viewer of Aurora Bakery.
-3. Repeating the call returns **409**. Signing in as `erin` (unverified email) returns
-   **403** `email_not_verified`.
+3. Repeating the call returns **409**. The same call as `erin` (unverified email), in another
+   new private window, returns **403** `email_not_verified`.
 
 ## API
 
