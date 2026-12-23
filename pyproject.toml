@@ -3,6 +3,7 @@ name = "client-portal-api"
 version = "0.1.0"
 description = "Multi-tenant client portal backend: FastAPI, PostgreSQL and Keycloak."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.13,<3.14"
 # Direct dependencies are pinned exactly; requirements*.txt lock the full tree.
 dependencies = [
