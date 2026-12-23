@@ -89,7 +89,7 @@ local Keycloak realm ([keycloak/realm-client-portal.json](keycloak/realm-client-
 | `DELETE /v1/organizations/{org_id}/invitations/{invitation_id}` | admin | revokes; `204`, also when repeated; `409` once accepted |
 | `POST /v1/invitations/accept` | signed-in user with verified, matching email | code in JSON body |
 | `GET /health/live` | public | process is up; answers even when all worker threads are busy |
-| `GET /health/ready` | public | `503` when PostgreSQL is unreachable |
+| `GET /health/ready` | public | `503` when PostgreSQL is unreachable or does not answer within 2 s |
 
 Request, response and error schemas are documented in OpenAPI (`/openapi.json`).
 
@@ -101,6 +101,7 @@ Request, response and error schemas are documented in OpenAPI (`/openapi.json`).
   body is rejected with 422.
 - **The organization always comes from the path.** Bodies reject unknown fields, so a
   client-supplied `org_id` returns 422.
+- **Text** that PostgreSQL cannot store (NUL characters, lone surrogates) returns 422.
 
 ### Errors
 
@@ -112,7 +113,13 @@ which keeps FastAPI's standard `detail` list.
 | 401 | missing, malformed, expired, not-yet-valid or wrongly signed token; wrong issuer or audience |
 | 403 | member of the organization, but the role does not allow the action |
 | 404 | organization, project or invitation is outside the caller's scope, or does not exist |
-| 503 | signing keys cannot be loaded from Keycloak and none are cached |
+| 500 | unexpected error; the response names no cause, the server log has the traceback |
+| 503 | `auth_unavailable`: signing keys cannot be loaded from Keycloak and none are cached; `database_unavailable`: PostgreSQL is unreachable, does not answer or takes too long |
+
+Waiting for PostgreSQL is bounded: 5 s to connect, 5 s for a free pooled connection, 5 s per
+statement (enforced by the server, lock waits included) and 7 s for any reply (enforced by
+the client, in case the server is frozen). After a `database_unavailable` on a write, read
+the resource before retrying: the connection may have been lost after the commit.
 
 Invitation acceptance checks run in a fixed order:
 
@@ -174,7 +181,8 @@ PostgreSQL: users (issuer, subject) -> memberships (org_id, role) -> projects (o
   normalization function (trim, lowercase) on both sides.
 - **Logging.** Access tokens, invitation codes and secrets are never logged. As a safety net
   a redaction filter scrubs bearer tokens, JWTs and `code=` / `state=` query values, which
-  covers the OAuth2 redirect line in uvicorn's access log.
+  covers the OAuth2 redirect line in uvicorn's access log. Database errors are logged
+  without the values of the failed statement.
 
 ## Data model
 
@@ -208,9 +216,9 @@ the validation code path is the real one. They cover admin create and update, vi
 and write denial, different roles for one user across organizations, foreign organization
 and foreign project access (including a foreign project id paired with an accessible
 organization id), missing, expired, not-yet-valid and wrongly signed tokens, wrong issuer
-and audience, all invitation outcomes including races between acceptance, revocation and
-re-invitation, readiness
-without a database, migration round-trips and model/migration drift, and log hygiene.
+and audience, a hanging JWKS endpoint, all invitation outcomes including races between
+acceptance, revocation and re-invitation, an unreachable and a frozen database, migration
+round-trips and model/migration drift, and log hygiene.
 
 The end-to-end smoke test needs the full stack (see Quick start) and signs in through
 Keycloak's real login page with Authorization Code + PKCE:

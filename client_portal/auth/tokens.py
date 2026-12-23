@@ -11,6 +11,7 @@ import httpx2
 import jwt
 
 from client_portal.config import Settings
+from client_portal.db import is_storable_text
 
 logger = logging.getLogger(__name__)
 
@@ -208,12 +209,14 @@ class TokenValidator:
             raise InvalidTokenError(type(exc).__name__) from exc
 
         subject = claims["sub"]
-        if not isinstance(subject, str) or not subject:
+        if not isinstance(subject, str) or not subject or not is_storable_text(subject):
             raise InvalidTokenError("invalid subject")
         email = claims.get("email")
+        if not isinstance(email, str) or not email or not is_storable_text(email):
+            email = None
         return TokenClaims(
             issuer=claims["iss"],
             subject=subject,
-            email=email if isinstance(email, str) and email else None,
+            email=email,
             email_verified=claims.get("email_verified") is True,
         )
