@@ -4,12 +4,31 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
+from client_portal.db import is_storable_text
 from client_portal.models import ProjectStatus, Role
 
-ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-ProjectDescription = Annotated[str, StringConstraints(max_length=5000)]
+
+def _require_storable(value: str) -> str:
+    if not is_storable_text(value):
+        raise ValueError("NUL characters and lone surrogates are not allowed")
+    return value
+
+
+Storable = AfterValidator(_require_storable)
+ProjectName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Storable
+]
+ProjectDescription = Annotated[str, StringConstraints(max_length=5000), Storable]
 
 
 class StrictInput(BaseModel):
@@ -125,7 +144,9 @@ class InvitationCreated(BaseModel):
 
 
 class InvitationAccept(StrictInput):
-    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+    code: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256), Storable
+    ]
 
 
 class InvitationAccepted(BaseModel):

@@ -39,8 +39,9 @@ def list_projects(
         items = session.scalars(
             select(Project)
             .where(*filters)
-            # Ascending creation order with the id tiebreaker is total and append-only,
-            # so paging forward never skips or repeats rows when projects are added.
+            # Ascending creation order puts new projects at the end, where they rarely move
+            # the pages before them. Not a guarantee: created_at is taken before the commit,
+            # so parallel creates can become visible in another order.
             .order_by(Project.created_at, Project.id)
             .limit(limit)
             .offset(offset)

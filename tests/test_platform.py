@@ -1,24 +1,56 @@
 """Health checks, OpenAPI contract, migrations and log hygiene."""
 
 import logging
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
+import anyio.to_thread
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
+from client_portal.auth.tokens import InvalidTokenError
 from client_portal.config import Settings
 from client_portal.log import RedactingFilter, redact
 from client_portal.main import create_app
-from client_portal.models import Base, Role
+from client_portal.models import Base, ProjectStatus, Role
+from client_portal.services.invitations import create_invitation, revoke_invitation
 from tests.conftest import alembic_config
 from tests.factories import TokenFactory, add_member, add_org, add_user, bearer
 
 
 def test_liveness(client: TestClient) -> None:
     assert client.get("/health/live").json() == {"status": "ok"}
+
+
+def test_liveness_answers_while_every_worker_thread_is_busy(client: TestClient) -> None:
+    release = threading.Event()
+
+    class HangingValidator:
+        def validate(self, token: str) -> None:
+            entered.set()
+            release.wait(10)
+            raise InvalidTokenError("released")
+
+    async def limit_worker_threads() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1
+
+    entered = threading.Event()
+    client.portal.call(limit_worker_threads)
+    client.app.state.token_validator = HangingValidator()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            busy = pool.submit(client.get, "/v1/me", headers=bearer("x"))
+            assert entered.wait(5)
+            live = pool.submit(client.get, "/health/live")
+            assert live.result(timeout=2).json() == {"status": "ok"}
+            assert not busy.done()
+        finally:
+            release.set()
 
 
 def test_readiness_with_database(client: TestClient) -> None:
@@ -55,6 +87,8 @@ def test_openapi_documents_pkce_login_and_errors(client: TestClient, settings: S
     accept = schema["paths"]["/v1/invitations/accept"]["post"]
     assert {"200", "401", "403", "404", "409", "410"} <= set(accept["responses"])
     assert "parameters" not in accept  # the code is never a URL parameter
+    revoke = schema["paths"]["/v1/organizations/{org_id}/invitations/{invitation_id}"]["delete"]
+    assert {"204", "401", "403", "404", "409"} <= set(revoke["responses"])
 
     docs = client.get("/docs").text
     assert '"usePkceWithAuthorizationCodeGrant": true' in docs
@@ -69,6 +103,37 @@ def test_models_match_migrations(engine) -> None:
     assert diff == []
 
 
+def _check_constraints(connection, schema: str) -> dict[str, list[str]]:
+    # By table and definition, not by name: the names in 0001 carry the ck_ prefix twice.
+    inspector = inspect(connection)
+    return {
+        table: sorted(c["sqltext"] for c in inspector.get_check_constraints(table, schema=schema))
+        for table in Base.metadata.tables
+    }
+
+
+def test_check_constraints_match_migrations_and_enums(engine) -> None:
+    """compare_metadata does not look at CHECK constraints. Create the models in a scratch
+    schema and compare what PostgreSQL reports for both; the rollback removes the schema."""
+    with engine.connect() as connection:
+        migrated = _check_constraints(connection, "public")
+        connection.execute(text("CREATE SCHEMA from_models"))
+        Base.metadata.create_all(
+            connection.execution_options(schema_translate_map={None: "from_models"})
+        )
+        modelled = _check_constraints(connection, "from_models")
+        connection.rollback()
+    assert modelled == migrated
+
+    def allowed_values(table: str, column: str) -> set[str]:
+        (definition,) = (d for d in migrated[table] if d.startswith(f"{column} = ANY"))
+        return set(re.findall(r"'(\w+)'", definition))
+
+    assert allowed_values("memberships", "role") == set(Role)
+    assert allowed_values("invitations", "role") == set(Role)
+    assert allowed_values("projects", "status") == set(ProjectStatus)
+
+
 def test_migrations_downgrade_and_upgrade_cleanly(engine) -> None:
     with engine.begin() as connection:
         command.downgrade(alembic_config(connection), "base")
@@ -77,6 +142,25 @@ def test_migrations_downgrade_and_upgrade_cleanly(engine) -> None:
         assert {"users", "organizations", "memberships", "projects", "invitations"} <= set(
             inspect(connection).get_table_names()
         )
+
+
+def test_downgrade_does_not_bring_revoked_invitations_back(session_factory, engine) -> None:
+    admin = add_user(session_factory, "admin")
+    org_id = add_org(session_factory, "Acme")
+    add_member(session_factory, org_id, admin, Role.admin)
+    invited = {"user_id": admin.id, "org_id": org_id, "role": Role.viewer}
+    with session_factory() as session:
+        revoked = create_invitation(session, email="x@example.org", **invited).invitation
+        valid = create_invitation(session, email="y@example.org", **invited).invitation
+        revoke_invitation(session, user_id=admin.id, org_id=org_id, invitation_id=revoked.id)
+
+    with engine.begin() as connection:
+        command.downgrade(alembic_config(connection), "0001")
+        still_valid = connection.scalars(
+            text("SELECT id FROM invitations WHERE accepted_at IS NULL AND expires_at > now()")
+        ).all()
+        command.upgrade(alembic_config(connection), "head")
+    assert still_valid == [valid.id]
 
 
 def test_redaction_patterns() -> None:

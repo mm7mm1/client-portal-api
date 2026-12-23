@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from client_portal.auth.tokens import InvalidTokenError, TokenValidator
 from client_portal.db import get_db
+from client_portal.emails import normalize_email
 from client_portal.services import users
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,9 @@ def get_current_user(
         id=user.id,
         issuer=claims.issuer,
         subject=claims.subject,
-        email=user.email,
+        # From the token, not from the stored row: email_verified vouches only for the
+        # address in the same token, and the row may hold an older, unverified one.
+        email=normalize_email(claims.email) if claims.email else None,
         email_verified=claims.email_verified,
     )
 

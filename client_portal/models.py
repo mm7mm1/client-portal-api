@@ -1,5 +1,5 @@
 """SQLAlchemy models. The Alembic migrations are the source of truth for the schema;
-tests/test_migrations.py checks that both stay in sync."""
+tests/test_platform.py checks that both stay in sync."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -120,3 +120,4 @@ class Invitation(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     expires_at: Mapped[datetime]
     accepted_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
