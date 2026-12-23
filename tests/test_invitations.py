@@ -151,6 +151,21 @@ def test_unverified_or_missing_email_is_403(
     assert response.json()["code"] == "email_not_verified"
 
 
+def test_stored_email_does_not_stand_in_for_a_missing_token_email(
+    client: TestClient, tokens: TokenFactory, org, session_factory
+) -> None:
+    code = _invite(client, tokens, org, "victim@example.org", role="admin").json()["code"]
+    unverified = tokens("mallory", email="victim@example.org", email_verified=False)
+    assert _accept(client, unverified, code).json()["code"] == "email_not_verified"
+
+    without_email = tokens("mallory", email_verified=True)
+    me = client.get("/v1/me", headers=bearer(without_email)).json()
+    assert me["email"] is None
+    response = _accept(client, without_email, code)
+    assert response.status_code == 403
+    assert response.json()["code"] == "email_not_verified"
+
+
 def test_repeated_acceptance_is_409(client: TestClient, tokens: TokenFactory, org) -> None:
     code = _invite(client, tokens, org, "twice@example.org").json()["code"]
     token = tokens("twice-sub", email="twice@example.org")

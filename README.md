@@ -154,7 +154,8 @@ PostgreSQL: users (issuer, subject) -> memberships (org_id, role) -> projects (o
   the request that started the fetch waits for the timeout (5 s); the others use the cached
   keys. With no keys cached yet, requests get `503` until a later fetch succeeds.
 - **Users** are identified by `(issuer, subject)` and created on their first authenticated
-  request. The email is informational and follows the token.
+  request. The stored email is informational; `/v1/me` and invitation acceptance use the
+  email in the current token, never the stored copy.
 - **Authorization.** Each organization-scoped operation reads the caller's membership in the
   same database transaction as the work itself. For writes the admin check takes
   `SELECT ... FOR SHARE` on the membership row, and the project row is locked with
